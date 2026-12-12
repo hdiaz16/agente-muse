@@ -4,6 +4,27 @@
 import { resolveSecret, type Vault } from "../security/vault.ts";
 import { registerSecretValue } from "../security/redact.ts";
 import type { FetchFn } from "../web.ts";
+import { buildMessage, type Attachment } from "./mime.ts";
+import { rateLimitedFetch } from "./ratelimit.ts";
+import type { TokenProvider } from "./drive.ts";
+
+export interface GoogleClientOptions {
+  // Proveedor OAuth con refresco automático (oauth.ts); si devuelve
+  // undefined se cae al token fijo de bóveda/entorno.
+  tokenProvider?: TokenProvider;
+}
+
+export interface GmailSendOptions {
+  cc?: string;
+  html?: string;
+  attachments?: Attachment[];
+  inReplyTo?: string;
+  references?: string[];
+  threadId?: string;
+}
+
+const toRaw = (mime: string) =>
+  Buffer.from(mime, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_");
 
 async function googleFetch(
   base: string,
@@ -27,13 +48,18 @@ async function googleFetch(
 }
 
 export class GmailClient {
+  private fetchFn: FetchFn;
   constructor(
-    private fetchFn: FetchFn = fetch,
+    fetchFn: FetchFn = fetch,
     private base = process.env.AGENT_GMAIL_API_URL ?? "https://gmail.googleapis.com/gmail/v1",
     private vault?: Vault,
-  ) {}
-  private token() {
-    return resolveSecret("gmail_token", "AGENT_GMAIL_TOKEN", this.vault);
+    private opts: GoogleClientOptions = {},
+  ) {
+    this.fetchFn = rateLimitedFetch(fetchFn);
+  }
+  private async token() {
+    const fromOAuth = await this.opts.tokenProvider?.().catch(() => undefined);
+    return fromOAuth ?? resolveSecret("gmail_token", "AGENT_GMAIL_TOKEN", this.vault);
   }
   async list(query = "", limit = 10): Promise<string> {
     const data = await googleFetch(
@@ -68,39 +94,87 @@ export class GmailClient {
     );
     const decode = (data?: string) =>
       data ? Buffer.from(data.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8") : "";
+    const attachments: string[] = [];
     const walk = (part: any): string => {
       if (!part) return "";
+      if (part.filename) {
+        attachments.push(`${part.filename} (${part.mimeType ?? "?"}, ${part.body?.size ?? "?"} bytes)`);
+        return "";
+      }
       if (part.mimeType === "text/plain" && part.body?.data) return decode(part.body.data);
       return (part.parts ?? []).map(walk).filter(Boolean).join("\n");
     };
     const headers = Object.fromEntries(
       (msg.payload?.headers ?? []).map((h: any) => [h.name, h.value]),
     );
-    return `De: ${headers.From ?? ""}\nAsunto: ${headers.Subject ?? ""}\nFecha: ${headers.Date ?? ""}\n\n${walk(msg.payload) || msg.snippet || ""}`;
+    const body = walk(msg.payload) || msg.snippet || "";
+    const attLine = attachments.length ? `\nAdjuntos: ${attachments.join(", ")}` : "";
+    const idLine = headers["Message-ID"] ? `\nMessage-ID: ${headers["Message-ID"]}` : "";
+    return `De: ${headers.From ?? ""}\nAsunto: ${headers.Subject ?? ""}\nFecha: ${headers.Date ?? ""}${idLine}${attLine}\n\n${body}`;
   }
-  async send(to: string, subject: string, body: string): Promise<string> {
-    const raw = Buffer.from(
-      `To: ${to}\r\nSubject: ${subject}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body}`,
-    )
-      .toString("base64")
-      .replace(/\+/g, "-")
-      .replace(/\//g, "_");
+  private rawMessage(to: string, subject: string, body: string, opts: GmailSendOptions): string {
+    return toRaw(
+      buildMessage({
+        to,
+        cc: opts.cc,
+        subject,
+        text: body,
+        html: opts.html,
+        attachments: opts.attachments,
+        inReplyTo: opts.inReplyTo,
+        references: opts.references,
+      }),
+    );
+  }
+
+  async send(to: string, subject: string, body: string, opts: GmailSendOptions = {}): Promise<string> {
+    const raw = this.rawMessage(to, subject, body, opts);
     const data = await googleFetch(this.base, "/users/me/messages/send", await this.token(), this.fetchFn, {
       method: "POST",
-      body: JSON.stringify({ raw }),
+      body: JSON.stringify({ raw, ...(opts.threadId ? { threadId: opts.threadId } : {}) }),
     });
     return `Correo enviado vía Gmail (id ${data.id}) a ${to}`;
+  }
+
+  // Borrador vía drafts API. Escritura: aprobación en index.ts.
+  async createDraft(to: string, subject: string, body: string, opts: GmailSendOptions = {}): Promise<string> {
+    const raw = this.rawMessage(to, subject, body, opts);
+    const data = await googleFetch(this.base, "/users/me/drafts", await this.token(), this.fetchFn, {
+      method: "POST",
+      body: JSON.stringify({
+        message: { raw, ...(opts.threadId ? { threadId: opts.threadId } : {}) },
+      }),
+    });
+    return `Borrador de Gmail creado (id ${data.id}) para ${to}`;
+  }
+
+  async listDrafts(limit = 10): Promise<string> {
+    const data = await googleFetch(
+      this.base,
+      `/users/me/drafts?maxResults=${limit}`,
+      await this.token(),
+      this.fetchFn,
+    );
+    const drafts = data.drafts ?? [];
+    return drafts.length
+      ? drafts.map((d: any) => `${d.id} | mensaje ${d.message?.id ?? ""}`).join("\n")
+      : "(sin borradores)";
   }
 }
 
 export class GoogleCalendarClient {
+  private fetchFn: FetchFn;
   constructor(
-    private fetchFn: FetchFn = fetch,
+    fetchFn: FetchFn = fetch,
     private base = process.env.AGENT_GCAL_API_URL ?? "https://www.googleapis.com/calendar/v3",
     private vault?: Vault,
-  ) {}
-  private token() {
-    return resolveSecret("gcal_token", "AGENT_GCAL_TOKEN", this.vault);
+    private opts: GoogleClientOptions = {},
+  ) {
+    this.fetchFn = rateLimitedFetch(fetchFn);
+  }
+  private async token() {
+    const fromOAuth = await this.opts.tokenProvider?.().catch(() => undefined);
+    return fromOAuth ?? resolveSecret("gcal_token", "AGENT_GCAL_TOKEN", this.vault);
   }
   async listEvents(calendarId = "primary", limit = 10): Promise<string> {
     const now = new Date().toISOString();

@@ -7,3 +7,11 @@
 - Prueba del prototipo: el loop funciona.
 - Prueba del prototipo: el loop funciona.
 - Prueba del prototipo: el loop funciona.
+- Prueba del prototipo: el loop funciona.
+- Prueba del prototipo: el loop funciona.
+- Prueba del prototipo: el loop funciona.
+- Prueba del prototipo: el loop funciona.
+- Prueba del prototipo: el loop funciona.
+- Prueba del prototipo: el loop funciona.
+- Prueba del prototipo: el loop funciona.
+- Prueba del prototipo: el loop funciona.

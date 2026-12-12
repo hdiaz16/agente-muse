@@ -1,3 +1,4 @@
+import { redactSecretsStrict } from "./security/adversarial.ts";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Message, Provider } from "./provider.ts";
@@ -12,7 +13,8 @@ Reglas:
 - Responde en español, breve y claro.`;
 
 async function readHome(name: string): Promise<string> {
-  return readFile(join(HOME, name), "utf8").catch(() => "");
+  const raw = await readFile(join(HOME, name), "utf8").catch(() => "");
+  return redactSecretsStrict(raw);
 }
 
 // Contexto en capas: lo estable primero (caché), lo volátil al final.

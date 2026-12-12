@@ -2,7 +2,7 @@
 // MEMORY.md, contradicciones con registro de reemplazos), mapa de personas
 // y grupos con índice, y búsqueda TF-IDF local con citas. Embeddings por
 // API opcionales si hay clave (AGENT_EMBEDDINGS_URL/KEY/MODEL).
-import { readFile, writeFile, mkdir, readdir } from "node:fs/promises";
+import { readFile, writeFile, mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { HOME, type Namespace } from "./tools.ts";
 import { todayStamp, type RecallHit } from "./memory.ts";
@@ -23,14 +23,14 @@ export function tokenize(text: string): string[] {
     .filter(w => w.length > 2 && !STOP.has(w));
 }
 
-interface Doc {
+export interface MemoryDoc {
   file: string;
   line: number;
   text: string;
   tokens: string[];
 }
 
-async function collectDocs(): Promise<Doc[]> {
+export async function collectDocs(): Promise<MemoryDoc[]> {
   const files: string[] = [join(HOME, "MEMORY.md")];
   const daily = await readdir(join(HOME, "memory")).catch(() => [] as string[]);
   for (const f of daily.filter(f => f.endsWith(".md"))) files.push(join(HOME, "memory", f));
@@ -41,7 +41,7 @@ async function collectDocs(): Promise<Doc[]> {
       files.push(join(dir, f));
     }
   }
-  const docs: Doc[] = [];
+  const docs: MemoryDoc[] = [];
   for (const file of files) {
     const content = await readFile(file, "utf8").catch(() => "");
     content.split("\n").forEach((line, i) => {
@@ -86,6 +86,14 @@ export async function semanticSearch(
   const key = process.env.AGENT_EMBEDDINGS_KEY ?? process.env.AGENT_API_KEY;
   const model = process.env.AGENT_EMBEDDINGS_MODEL;
   if (!url || !key || !model) {
+    // Sin clave: embeddings locales (hashing + tf-idf, ronda D) que
+    // complementan al TF-IDF de palabras exactas con sinónimos/paráfrasis.
+    // Import dinámico para no crear ciclo con embeddings.ts.
+    try {
+      const { localSemanticSearch } = await import("./embeddings.ts");
+      const local = await localSemanticSearch(query, limit);
+      if (local.hits.length) return local;
+    } catch {}
     return { hits: await tfidfSearch(query, limit), method: "tf-idf local" };
   }
   const docs = await collectDocs();
@@ -268,11 +276,11 @@ export function memoryAutoNamespace(provider?: Provider): Namespace {
   const str = { type: "string" } as const;
   return {
     name: "memory_auto",
-    description: "Memoria automática: búsqueda TF-IDF con citas, consolidación, personas/grupos",
+    description: "Memoria automática: búsqueda semántica local (embeddings hashing+tf-idf; por API si hay clave) con citas, consolidación, personas/grupos",
     tools: [
       {
         name: "memory_search",
-        description: "Busca en toda la memoria (TF-IDF local o embeddings si hay clave) con citas",
+        description: "Busca en toda la memoria (embeddings locales sin clave; por API si hay clave) con citas archivo:línea",
         parameters: { type: "object", properties: { query: str }, required: ["query"] },
         run: async ({ query }) => {
           const { hits, method } = await semanticSearch(query);
@@ -317,4 +325,75 @@ export function memoryAutoNamespace(provider?: Provider): Namespace {
       },
     ],
   };
+}
+
+// --- Olvido y expiración (ronda D) ---------------------------------------
+// Borrar de verdad: quita las líneas que coinciden de MEMORY.md, notas
+// diarias y páginas de personas/grupos, y deja registro del olvido en
+// replacements.json (qué se olvidó y cuándo, sin conservar el contenido
+// en la memoria activa). El índice de embeddings se invalida solo por
+// huella en la siguiente búsqueda.
+export async function forgetMemory(
+  pattern: string | RegExp,
+): Promise<{ removed: { file: string; text: string }[] }> {
+  const re = typeof pattern === "string" ? new RegExp(pattern, "i") : pattern;
+  const files: string[] = [join(HOME, "MEMORY.md")];
+  const daily = await readdir(join(HOME, "memory")).catch(() => [] as string[]);
+  for (const f of daily.filter(f => f.endsWith(".md"))) files.push(join(HOME, "memory", f));
+  for (const sub of ["people", "groups"]) {
+    const dir = join(HOME, "memory", sub);
+    const entries = await readdir(dir).catch(() => [] as string[]);
+    for (const f of entries.filter(f => f.endsWith(".md") && f !== "INDEX.md")) {
+      files.push(join(dir, f));
+    }
+  }
+  const removed: { file: string; text: string }[] = [];
+  for (const file of files) {
+    const content = await readFile(file, "utf8").catch(() => null);
+    if (content === null) continue;
+    const kept: string[] = [];
+    for (const line of content.split("\n")) {
+      if (line.trim().startsWith("-") && re.test(line)) {
+        removed.push({ file, text: line.replace(/^-\s*/, "").trim() });
+      } else {
+        kept.push(line);
+      }
+    }
+    if (kept.length !== content.split("\n").length) {
+      await writeFile(file, kept.join("\n"));
+    }
+  }
+  if (removed.length) {
+    const record: Replacement = {
+      at: new Date().toISOString(),
+      old: removed.map(r => r.text).join(" · "),
+      new: "(olvidado)",
+      reason: `olvido explícito: ${removed.length} línea(s) borradas de la memoria activa`,
+    };
+    const all = [...(await loadReplacements()), record];
+    await mkdir(join(HOME, "memory"), { recursive: true });
+    await writeFile(replacementsFile(), JSON.stringify(all, null, 2));
+  }
+  return { removed };
+}
+
+// Expiración: borra notas diarias (AAAA-MM-DD.md) más viejas que maxAgeDays.
+// MEMORY.md y personas/grupos nunca expiran solos: son memoria curada.
+export async function expireMemory(
+  maxAgeDays: number,
+  now = new Date(),
+): Promise<{ expiredFiles: string[] }> {
+  const dir = join(HOME, "memory");
+  const entries = await readdir(dir).catch(() => [] as string[]);
+  const expiredFiles: string[] = [];
+  for (const f of entries) {
+    const m = f.match(/^(\d{4}-\d{2}-\d{2})\.md$/);
+    if (!m) continue;
+    const ageDays = (now.getTime() - new Date(`${m[1]}T12:00:00Z`).getTime()) / 86_400_000;
+    if (ageDays > maxAgeDays) {
+      await rm(join(dir, f));
+      expiredFiles.push(join(dir, f));
+    }
+  }
+  return { expiredFiles };
 }

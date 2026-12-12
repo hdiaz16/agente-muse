@@ -133,3 +133,31 @@ un `AGENT_HOME` temporal:
 bun run test   # todo: fases 1-4 + capas 1-6
 AGENT_HOME=$(mktemp -d) bun run src/test-capa1.ts   # una capa suelta
 ```
+
+## Rondas de endurecimiento A–F (12 dic 2026)
+
+- **A Robustez**: idempotencia persistente con claves (pending/done, falla
+  cerrado sin reconciliar), límites de tokens/costo por tarea y día con
+  freno, registro estructurado JSONL consultable (`log_query`,
+  `usage_report`), pruebas de caos (SIGKILL, red caída, escritura fallida).
+- **B Conectores**: OAuth 2.0 Google con PKCE y refresco (tokens en bóveda),
+  MIME completo (multipart, adjuntos, hilos, borradores), Drive/Docs,
+  Telegram, Facebook/Instagram Graph, Lugares; 429 con Retry-After y
+  backoff, escrituras idempotentes por clave.
+- **C Navegador**: pestañas, iframes, espera de selector/red, descargas y
+  subidas por CDP, pausa para toma de control con reanudación.
+- **D Memoria**: embeddings locales sin API (hashing+TF-IDF+SVD ligera),
+  olvido/expiración, banco de evaluaciones `bun run eval` (14 casos dorados).
+- **E Seguridad**: herencia de permisos (sub-agente ⊆ padre), home cifrado
+  en reposo AES-256-GCM con rotación de clave, defensas anti-inyección y
+  anti-exfiltración, pruebas adversariales y de fugas.
+- **F Producto**: PWA instalable con Web Push VAPID + cifrado aes128gcm,
+  voz STT/TTS opcional, multiusuario con roles y memoria aislada.
+
+```bash
+bun run test   # fases 1-4 + capas 1-6 + rondas A-F
+bun run eval   # banco de evaluaciones (regresiones)
+```
+
+La prueba con modelo real (API key) se hace al último, con el agente ya
+endurecido.

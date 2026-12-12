@@ -11,6 +11,8 @@ import { memoryAutoNamespace } from "./memory-auto.ts";
 import { securityNamespace } from "./security/permissions.ts";
 import { infraNamespace, JobLedger } from "./infra.ts";
 import { productNamespace, GoalStore } from "./product.ts";
+import { robustezNamespace } from "./robustez.ts";
+import { vault } from "./security/vault.ts";
 import type { Provider } from "./provider.ts";
 
 // Ensamblado único de namespaces. Las dependencias se inyectan aquí
@@ -33,7 +35,8 @@ export function buildRegistry(deps: RegistryDeps = {}): ToolRegistry {
   r.register(filesNamespace());
   r.register(memoryNamespace());
   // Capas 1-6 (carga diferida: solo pagan tokens cuando se cargan).
-  r.register(connectorsNamespace({ fetchFn: deps.fetchFn }));
+  r.register(connectorsNamespace({ fetchFn: deps.fetchFn, vault }));
+  r.register(robustezNamespace());
   r.register(browserNamespace(deps.browser));
   r.register(memoryAutoNamespace(deps.provider));
   r.register(securityNamespace());

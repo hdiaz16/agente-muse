@@ -53,6 +53,7 @@ export async function createApp(opts: {
       parent: () => agent,
       providerFactory: opts.providerFactory ?? (() => opts.provider),
       approve: opts.approve,
+      permissionEngine: permissions,
       registryDeps: { fetchFn: opts.fetchFn, scheduler, hooks, provider: opts.provider },
     },
   });

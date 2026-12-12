@@ -8,3 +8,13 @@ home/browser-profile/
 home/audit.log
 agente
 agente-supervisor
+home/idempotency.json
+home/usage.json
+home/logs/
+home/vapid.json
+home/push-subscriptions.json
+home/users.json
+home/users/
+home/browser-pause.json
+home/memory/embeddings-index.json
+home/.crypto.json

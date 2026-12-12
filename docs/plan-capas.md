@@ -53,3 +53,13 @@ y la API key del modelo real se prueba al último.
 - Conectar la API key de Hector (Kimi/DeepSeek/Claude) por formulario
   seguro, prueba de humo completa de todas las capas con modelo real,
   ajuste de prompts según resultados y push final a GitHub.
+
+## Rondas de endurecimiento A–F — COMPLETADAS (12 dic 2026)
+
+A robustez (idempotencia, presupuesto, log estructurado, caos), B conectores
+(OAuth+PKCE, MIME, Drive/Docs, Telegram, Meta Graph, Lugares, 429/backoff),
+C navegador (pestañas, iframes, esperas, descargas/subidas, toma de control),
+D memoria (embeddings locales, olvido, `bun run eval` 14 casos dorados),
+E seguridad (herencia de permisos, home cifrado con rotación, adversarial),
+F producto (PWA+Web Push VAPID/aes128gcm, voz opcional, multiusuario).
+Todo probado con mocks; la API key del modelo real sigue siendo el cierre.

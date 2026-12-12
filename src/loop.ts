@@ -1,7 +1,10 @@
+import { redactDeep } from "./security/adversarial.ts";
 import type { Message, Provider, ToolCall } from "./provider.ts";
-import { buildContext, compactIfNeeded } from "./context.ts";
+import {
+  buildContext, compactIfNeeded } from "./context.ts";
 import type { ToolRegistry } from "./tools.ts";
-import { redactSecrets } from "./security/redact.ts";
+import {
+  redactSecrets } from "./security/redact.ts";
 import {
   permissions,
   destinationOf,
@@ -94,7 +97,7 @@ export class Agent {
   }
 
   private async execute(call: ToolCall): Promise<{ name: string; output: string }> {
-    this.onEvent?.({ type: "tool_call", name: call.name, args: call.args });
+    this.onEvent?.({ type: "tool_call", name: call.name, args: redactDeep(call.args) as Record<string, unknown> });
     let result: { name: string; output: string };
 
     if (call.name === "load_tool_namespace") {

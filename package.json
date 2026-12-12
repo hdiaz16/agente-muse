@@ -3,10 +3,11 @@
   "scripts": {
     "start": "bun run src/index.ts",
     "server": "bun run src/server.ts",
-    "test": "bun run src/test.ts && bun run src/test-fase2.ts && AGENT_HOME=$(mktemp -d) bun run src/test-fase3.ts && AGENT_HOME=$(mktemp -d) bun run src/test-fase4.ts && AGENT_HOME=$(mktemp -d) bun run src/test-capa1.ts && AGENT_HOME=$(mktemp -d) bun run src/test-capa2.ts && AGENT_HOME=$(mktemp -d) bun run src/test-capa3.ts && AGENT_HOME=$(mktemp -d) bun run src/test-capa4.ts && AGENT_HOME=$(mktemp -d) bun run src/test-capa5.ts && AGENT_HOME=$(mktemp -d) bun run src/test-capa6.ts",
+    "test": "bun run src/test.ts && bun run src/test-fase2.ts && AGENT_HOME=$(mktemp -d) bun run src/test-fase3.ts && AGENT_HOME=$(mktemp -d) bun run src/test-fase4.ts && AGENT_HOME=$(mktemp -d) bun run src/test-capa1.ts && AGENT_HOME=$(mktemp -d) bun run src/test-capa2.ts && AGENT_HOME=$(mktemp -d) bun run src/test-capa3.ts && AGENT_HOME=$(mktemp -d) bun run src/test-capa4.ts && AGENT_HOME=$(mktemp -d) bun run src/test-capa5.ts && AGENT_HOME=$(mktemp -d) bun run src/test-capa6.ts && AGENT_HOME=$(mktemp -d) bun run src/test-ronda-a.ts && AGENT_HOME=$(mktemp -d) bun run src/test-ronda-b.ts && AGENT_HOME=$(mktemp -d) bun run src/test-ronda-c.ts && AGENT_HOME=$(mktemp -d) bun run src/test-ronda-d.ts && AGENT_HOME=$(mktemp -d) bun run src/test-ronda-e.ts && AGENT_HOME=$(mktemp -d) bun run src/test-ronda-f.ts",
     "supervisor": "bun run src/infra.ts",
-    "compile": "bun build --compile src/server.ts --outfile agente && bun build --compile src/infra.ts --outfile agente-supervisor"
+    "compile": "bun build --compile src/server.ts --outfile agente && bun build --compile src/infra.ts --outfile agente-supervisor",
+    "eval": "bun run src/eval.ts"
   },
   "type": "module",
-  "version": "1.0.0"
+  "version": "1.1.0"
 }

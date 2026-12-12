@@ -3,6 +3,9 @@ import { createApp, type App } from "./app.ts";
 import type { AgentEvent } from "./loop.ts";
 import { GoalStore, listFeed, setWidgetSink } from "./product.ts";
 import { connectorStatus } from "./connectors/index.ts";
+import { handlePwaRoutes, PWA_HEAD_SNIPPET, PWA_REGISTER_SNIPPET } from "./pwa.ts";
+import { handleVoiceRoutes } from "./voice.ts";
+import { handleUserRoutes } from "./users.ts";
 
 // Servidor web sin dependencias (Bun.serve):
 //   GET  /              interfaz de chat
@@ -18,6 +21,7 @@ export interface ServerHandle {
 
 const PAGE = `<!doctype html>
 <html lang="es"><head><meta charset="utf-8">
+${PWA_HEAD_SNIPPET}
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Agente</title>
 <style>
@@ -91,7 +95,8 @@ form.onsubmit=async e=>{
     }
   }
 };
-</script></body></html>`;
+</script><script src="/voice.js"></script>
+${PWA_REGISTER_SNIPPET}</body></html>`;
 
 export async function startServer(opts: {
   provider: Provider;
@@ -190,6 +195,9 @@ export async function startServer(opts: {
         });
       }
 
+      const pwa = await handlePwaRoutes(req); if (pwa) return pwa;
+      const voice = await handleVoiceRoutes(req); if (voice) return voice;
+      const users = await handleUserRoutes(req); if (users) return users;
       return new Response("No encontrado", { status: 404 });
     },
   });

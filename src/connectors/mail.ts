@@ -6,6 +6,7 @@ import { connect as netConnect, type Socket } from "node:net";
 import { connect as tlsConnect } from "node:tls";
 import { resolveSecret, type Vault } from "../security/vault.ts";
 import { registerSecretValue } from "../security/redact.ts";
+import { buildMessage, parseMessage, type Attachment, type ParsedMail } from "./mime.ts";
 
 export interface MailConfig {
   imapHost?: string;
@@ -133,16 +134,52 @@ export class ImapClient {
     return lines.filter(l => !l.startsWith("* ") && l !== ")").join("\n");
   }
 
+  // Mensaje crudo completo (RFC 5322) para parsear MIME/hilos/adjuntos.
+  async fetchRaw(folder: string, id: number): Promise<string> {
+    await this.command(`SELECT ${quote(folder)}`);
+    const lines = await this.command(`FETCH ${id} (BODY.PEEK[])`);
+    return lines.filter(l => !l.startsWith("* ") && l !== ")").join("\r\n");
+  }
+
+  async fetchParsed(folder: string, id: number): Promise<ParsedMail> {
+    return parseMessage(await this.fetchRaw(folder, id));
+  }
+
+  // Guarda un borrador con APPEND (literal IMAP). Escritura: aprobación.
+  async appendDraft(rawMessage: string, folder = "Drafts"): Promise<string> {
+    const tag = `a${++this.seq}`;
+    const bytes = Buffer.byteLength(rawMessage, "utf8");
+    this.socket.write(`${tag} APPEND ${quote(folder)} (\\Draft) {${bytes}}\r\n`);
+    const cont = await this.reader.next();
+    if (!cont.startsWith("+")) throw new Error(`IMAP APPEND: ${cont}`);
+    this.socket.write(rawMessage.endsWith("\r\n") ? rawMessage : rawMessage + "\r\n");
+    while (true) {
+      const line = await this.reader.next();
+      if (line.startsWith(`${tag} `)) {
+        if (!line.startsWith(`${tag} OK`)) throw new Error(`IMAP APPEND: ${line}`);
+        return `Borrador guardado en ${folder} (${bytes} bytes)`;
+      }
+    }
+  }
+
   async close(): Promise<void> {
     await this.command("LOGOUT").catch(() => {});
     this.socket.end();
   }
 }
 
-export async function smtpSend(
-  cfg: MailConfig,
-  msg: { to: string; subject: string; body: string },
-): Promise<string> {
+export interface SmtpMessage {
+  to: string;
+  subject: string;
+  body: string;
+  cc?: string;
+  html?: string;
+  attachments?: Attachment[];
+  inReplyTo?: string;
+  references?: string[];
+}
+
+export async function smtpSend(cfg: MailConfig, msg: SmtpMessage): Promise<string> {
   if (!cfg.smtpHost || !cfg.user || !cfg.password) {
     throw new Error("Correo SMTP sin configurar (AGENT_SMTP_HOST, AGENT_MAIL_USER, clave)");
   }
@@ -170,18 +207,25 @@ export async function smtpSend(
     await expect([250], "MAIL FROM");
     send(`RCPT TO:<${msg.to}>`);
     await expect([250, 251], "RCPT TO");
+    if (msg.cc) {
+      send(`RCPT TO:<${msg.cc}>`);
+      await expect([250, 251], "RCPT TO cc");
+    }
     send("DATA");
     await expect([354], "DATA");
-    const payload = [
-      `From: ${cfg.user}`,
-      `To: ${msg.to}`,
-      `Subject: ${msg.subject}`,
-      "Content-Type: text/plain; charset=utf-8",
-      "",
-      msg.body.replace(/^\./gm, ".."),
-      ".",
-    ].join("\r\n");
-    send(payload);
+    // MIME completo (alternative/adjuntos/hilos); texto ASCII queda legible.
+    const mime = buildMessage({
+      from: cfg.user,
+      to: msg.to,
+      cc: msg.cc,
+      subject: msg.subject,
+      text: msg.body,
+      html: msg.html,
+      attachments: msg.attachments,
+      inReplyTo: msg.inReplyTo,
+      references: msg.references,
+    });
+    send(mime.replace(/^\./gm, "..") + ".");
     const queued = await expect([250], "envío");
     send("QUIT");
     return `Correo enviado a ${msg.to}: ${queued}`;
