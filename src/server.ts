@@ -1,6 +1,8 @@
 import type { Provider, ToolCall } from "./provider.ts";
 import { createApp, type App } from "./app.ts";
 import type { AgentEvent } from "./loop.ts";
+import { GoalStore, listFeed, setWidgetSink } from "./product.ts";
+import { connectorStatus } from "./connectors/index.ts";
 
 // Servidor web sin dependencias (Bun.serve):
 //   GET  /              interfaz de chat
@@ -29,13 +31,37 @@ const PAGE = `<!doctype html>
   .approval button{margin-right:8px;padding:6px 14px;border-radius:8px;border:0;cursor:pointer}
   form{display:flex;gap:8px} input{flex:1;padding:12px;border-radius:12px;border:1px solid #444;background:#1a1a1a;color:#eee}
   button.send{padding:12px 20px;border-radius:12px;border:0;background:#1d4ed8;color:#fff;cursor:pointer}
+  .widget{background:#1a1a1a;border:1px solid #333;align-self:stretch}
+  .widget h3{margin:0 0 8px;font-size:1em}
+  .widget ul{margin:0;padding-left:18px}
+  .widget .opt{display:block;width:100%;text-align:left;margin:6px 0;padding:10px 12px;border-radius:10px;border:1px solid #444;background:#262626;color:#eee;cursor:pointer}
+  #panel{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:16px}
+  #panel section{flex:1;min-width:220px;background:#1a1a1a;border:1px solid #333;border-radius:14px;padding:12px}
+  #panel h3{margin:0 0 8px;font-size:.95em;color:#9ca3af}
 </style></head><body>
 <h2>Agente personal</h2>
+<div id="panel"><section><h3>Metas</h3><div id="goals">Cargando…</div></section>
+<section><h3>Feed</h3><div id="feed">Cargando…</div></section></div>
 <div id="log"></div>
 <form id="f"><input id="i" placeholder="Escribe tu mensaje…" autocomplete="off">
 <button class="send">Enviar</button></form>
 <script>
 const log=document.getElementById('log'), form=document.getElementById('f'), input=document.getElementById('i');
+function renderWidget(w){
+  const card=add('widget','');
+  const h=document.createElement('h3');h.textContent=w.title;card.appendChild(h);
+  if(w.kind==='card'){const p=document.createElement('div');p.textContent=w.body||'';card.appendChild(p);}
+  if(w.kind==='list'){const ul=document.createElement('ul');(w.items||[]).forEach(it=>{const li=document.createElement('li');li.textContent=it.label+(it.detail?' — '+it.detail:'');ul.appendChild(li);});card.appendChild(ul);}
+  if(w.kind==='options'){(w.options||[]).forEach(opt=>{const b=document.createElement('button');b.className='opt';b.textContent=opt;b.onclick=()=>{input.value=opt;form.requestSubmit();};card.appendChild(b);});}
+}
+async function loadPanel(){
+  try{const g=await (await fetch('/api/goals')).json();
+    document.getElementById('goals').textContent=g.length?g.map(x=>'['+x.status+'] '+x.title).join('\n'):'(sin metas)';
+    const f=await (await fetch('/api/feed')).json();
+    document.getElementById('feed').textContent=f.length?f[0].title+'\n'+f[0].body.slice(0,300):'(sin ediciones)';
+  }catch(e){}
+}
+loadPanel();
 function add(cls,text){const d=document.createElement('div');d.className='msg '+cls;d.textContent=text;log.appendChild(d);d.scrollIntoView();return d;}
 form.onsubmit=async e=>{
   e.preventDefault();
@@ -53,6 +79,7 @@ form.onsubmit=async e=>{
       if(ev.type==='tool_call')add('tool','🔧 '+ev.name+' '+JSON.stringify(ev.args));
       else if(ev.type==='handoff')add('tool','📥 '+ev.text);
       else if(ev.type==='final')add('agent',ev.text);
+      else if(ev.type==='widget')renderWidget(ev.widget);
       else if(ev.type==='approval'){
         const card=add('approval','⚠ Aprobación: '+ev.name+' '+JSON.stringify(ev.args)+'\\n');
         for(const [label,ok] of [['Permitir',true],['Rechazar',false]]){
@@ -109,7 +136,16 @@ export async function startServer(opts: {
           pendingDelegates: app.agent.pendingDelegates,
           scheduledJobs: app.scheduler.jobs.length,
           hooks: app.hooks.hooks.length,
+          connectors: await connectorStatus(),
         });
+      }
+
+      if (url.pathname === "/api/goals") {
+        return Response.json(await new GoalStore().list());
+      }
+
+      if (url.pathname === "/api/feed") {
+        return Response.json(await listFeed());
       }
 
       if (url.pathname === "/api/history") {
@@ -133,6 +169,7 @@ export async function startServer(opts: {
             const send = (event: object) =>
               controller.enqueue(enc.encode(`data: ${JSON.stringify(event)}\n\n`));
             eventSink = send;
+            setWidgetSink(widget => send({ type: "widget", widget }));
             try {
               await app.agent.turn(String(message ?? ""));
               if (app.agent.pendingDelegates > 0) {
@@ -142,6 +179,7 @@ export async function startServer(opts: {
             } catch (e: any) {
               send({ type: "final", text: `ERROR: ${e.message}` });
             } finally {
+              setWidgetSink(null);
               eventSink = null;
               controller.close();
             }

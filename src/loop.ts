@@ -1,6 +1,13 @@
 import type { Message, Provider, ToolCall } from "./provider.ts";
 import { buildContext, compactIfNeeded } from "./context.ts";
 import type { ToolRegistry } from "./tools.ts";
+import { redactSecrets } from "./security/redact.ts";
+import {
+  permissions,
+  destinationOf,
+  amountOf,
+  type PermissionEngine,
+} from "./security/permissions.ts";
 
 export type Approver = (call: ToolCall) => Promise<boolean>;
 
@@ -13,6 +20,7 @@ export type AgentEvent =
 export interface AgentOptions {
   depth?: number; // 0 = principal; sub-agentes hasta profundidad 2
   onEvent?: (event: AgentEvent) => void;
+  permissionEngine?: PermissionEngine; // capa 4; por defecto el compartido
 }
 
 const MAX_TOOL_CHARS = 8_000;
@@ -24,6 +32,7 @@ export class Agent {
   pendingDelegates = 0;
   readonly depth: number;
   private onEvent?: (event: AgentEvent) => void;
+  private engine: PermissionEngine;
 
   constructor(
     private provider: Provider,
@@ -33,6 +42,7 @@ export class Agent {
   ) {
     this.depth = options.depth ?? 0;
     this.onEvent = options.onEvent;
+    this.engine = options.permissionEngine ?? permissions;
   }
 
   // Un resultado de fondo (sub-agente, hook, tarea programada) llega como
@@ -65,9 +75,10 @@ export class Agent {
       const reply = await this.provider.complete(context, this.registry.activeSchemas());
 
       if (reply.toolCalls.length === 0) {
-        this.history.push({ role: "assistant", content: reply.text });
-        this.onEvent?.({ type: "final", text: reply.text });
-        return reply.text;
+        const text = redactSecrets(reply.text);
+        this.history.push({ role: "assistant", content: text });
+        this.onEvent?.({ type: "final", text });
+        return text;
       }
 
       const results = await Promise.all(reply.toolCalls.map(c => this.execute(c)));
@@ -94,13 +105,31 @@ export class Agent {
       const tool = this.registry.find(call.name);
       if (!tool) {
         result = { name: call.name, output: `ERROR: herramienta desconocida ${call.name}` };
-      } else if (tool.consequential && !(await this.approve(call))) {
-        result = { name: call.name, output: "Rechazado por el usuario." };
       } else {
-        try {
-          result = { name: call.name, output: await tool.run(call.args) };
-        } catch (e: any) {
-          result = { name: call.name, output: `ERROR: ${e.message}` };
+        // Capa 4: permiso fino por acción/destino/monto + auditoría.
+        const destination = destinationOf(call.args);
+        const amount = amountOf(call.args);
+        let allowed = !tool.consequential;
+        if (tool.consequential) {
+          const decision = this.engine.decide(call.name, destination, amount);
+          if (decision === "allow") {
+            allowed = true;
+            await this.engine.audit({ action: call.name, destination, amount, decision: "allow", detail: "regla vigente" }).catch(() => {});
+          } else {
+            allowed = await this.approve(call);
+            await this.engine
+              .audit({ action: call.name, destination, amount, decision: allowed ? "approved" : "rejected" })
+              .catch(() => {});
+          }
+        }
+        if (!allowed) {
+          result = { name: call.name, output: "Rechazado por el usuario." };
+        } else {
+          try {
+            result = { name: call.name, output: redactSecrets(await tool.run(call.args)) };
+          } catch (e: any) {
+            result = { name: call.name, output: `ERROR: ${redactSecrets(e.message)}` };
+          }
         }
       }
     }

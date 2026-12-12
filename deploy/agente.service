@@ -1,0 +1,26 @@
+# Servicio systemd de ejemplo para el agente personal (capa 5).
+# Instalar: copiar a /etc/systemd/system/agente.service, ajustar rutas y
+# usuario, crear /etc/agente.env con las variables (sin subirlo a git),
+# y luego: systemctl daemon-reload && systemctl enable --now agente
+[Unit]
+Description=Agente personal
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=agente
+WorkingDirectory=/opt/agente
+EnvironmentFile=/etc/agente.env
+# El supervisor propio relanza el servidor si cae; systemd es la segunda red.
+ExecStart=/opt/agente/agente-supervisor
+Restart=on-failure
+RestartSec=5
+# Endurecimiento básico
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/agente/home
+
+[Install]
+WantedBy=multi-user.target

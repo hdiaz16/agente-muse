@@ -27,15 +27,44 @@ interfaz web.
   streaming de eventos por SSE, tarjetas de aprobación en la interfaz,
   `/api/status` y `/api/history`. La CLI sigue funcionando.
 
+- ✅ **Capa 1 — Conectores:** correo IMAP/SMTP genérico, Gmail y Google
+  Calendar por API con token, GitHub REST (repos, issues, PRs, commits,
+  push de archivos). Lecturas libres, escrituras tras aprobación, estado
+  por conector. Probado con servidores mock locales.
+- ✅ **Capa 2 — Navegador con sesión:** cliente CDP sobre WebSocket sin
+  dependencias (navegar, DOM accesible, clic, escribir, captura), perfil
+  persistente, detección de CAPTCHA/bloqueo que pausa y pide ayuda (nunca
+  evade). Clic y escribir tras aprobación.
+- ✅ **Capa 3 — Memoria automática:** consolidación diaria (resumen,
+  promoción a MEMORY.md, contradicciones con registro de reemplazos en
+  `home/memory/replacements.json`), personas/grupos con índice, búsqueda
+  TF-IDF local con citas y embeddings opcionales por API si hay clave.
+- ✅ **Capa 4 — Seguridad:** bóveda AES-GCM en disco (clave maestra por
+  entorno), secretos nunca en el contexto ni en salidas (redacción),
+  permisos por acción/destino/monto con alcances y auditoría
+  (`home/audit.log`), anti-inyección (contenido externo etiquetado y
+  advertido), destinos permitidos por tarea.
+- ✅ **Capa 5 — Infraestructura:** supervisor con reinicio automático y
+  reanudación de trabajos tras reinicio, notificaciones webhook/correo con
+  ventana horaria, respaldos diarios del home con rotación, empaquetado
+  `bun build --compile`, servicio systemd de ejemplo y guía de despliegue
+  (`docs/despliegue.md`).
+- ✅ **Capa 6 — Pulido:** widgets en el chat web (tarjetas, opciones
+  tocables, listas), metas/seguimiento con panel, feed personal según
+  `home/FEED_PROMPT.md`, voz TTS/STT como interfaz opcional por API.
+
 Pendiente solo de Hector: conectar un modelo real con su API key
-(ver abajo). Todo lo demás funciona y está probado con mock.
+(ver abajo) y las credenciales de los conectores que quiera usar.
+Todo lo demás funciona y está probado con mock.
 
 ## Correr
 
 ```bash
-bun run test     # suite completa (fases 1-4) con modelo mock, sin API key
-bun run start    # chat en terminal
-bun run server   # interfaz web en http://localhost:3000 (PORT para cambiar)
+bun run test        # suite completa (fases 1-4 + capas 1-6) con mocks
+bun run start       # chat en terminal
+bun run server      # interfaz web en http://localhost:3000 (PORT para cambiar)
+bun run supervisor  # supervisor: relanza el servidor si cae
+bun run compile     # binarios ./agente y ./agente-supervisor
 ```
 
 ## Conectar un modelo real
@@ -72,7 +101,13 @@ src/
   loop.ts       loop del agente, compuerta de aprobación, handoffs
   index.ts      chat en terminal
   server.ts     interfaz web (Bun.serve, SSE, aprobaciones)
-  test*.ts      pruebas por fase con MockProvider
+  connectors/   capa 1: correo IMAP/SMTP, Gmail, Calendar, GitHub
+  browser.ts    capa 2: navegador con sesión vía CDP
+  memory-auto.ts capa 3: consolidación, personas/grupos, TF-IDF
+  security/     capa 4: bóveda, redacción, permisos, anti-inyección
+  infra.ts      capa 5: supervisor, notificaciones, respaldos
+  product.ts    capa 6: widgets, metas, feed, voz opcional
+  test*.ts      pruebas por fase y capa con mocks locales
 home/           SOUL.md, USER.md, MEMORY.md, PROACTIVE_PREFERENCES.md,
                 memory/ (notas diarias), cron.json, hooks.json,
                 proactive-log.json (se crean al usarse)
@@ -90,13 +125,11 @@ muestran de inmediato. Sin nada que amerite, silencio.
 
 ## Pruebas
 
-Cada fase tiene su prueba con modelo mock y fetch falso donde aplica;
-las de fases 3 y 4 usan un `AGENT_HOME` temporal para no tocar la
-memoria real:
+Cada fase y capa tiene su prueba con modelo mock y servidores locales
+de prueba (IMAP/SMTP, HTTP, WebSocket CDP); las que tocan memoria usan
+un `AGENT_HOME` temporal:
 
 ```bash
-bun run src/test.ts
-bun run src/test-fase2.ts
-AGENT_HOME=$(mktemp -d) bun run src/test-fase3.ts
-AGENT_HOME=$(mktemp -d) bun run src/test-fase4.ts
+bun run test   # todo: fases 1-4 + capas 1-6
+AGENT_HOME=$(mktemp -d) bun run src/test-capa1.ts   # una capa suelta
 ```
