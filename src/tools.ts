@@ -5,7 +5,7 @@ import { join, dirname } from "node:path";
 import type { ToolSchema } from "./provider.ts";
 
 const execAsync = promisify(exec);
-export const HOME = join(import.meta.dir, "..", "home");
+export const HOME = process.env.AGENT_HOME ?? join(import.meta.dir, "..", "home");
 export const SKILLS_DIR = join(import.meta.dir, "..", "skills");
 
 export interface Tool extends ToolSchema {
@@ -57,7 +57,8 @@ const loadNamespaceSchema: ToolSchema = {
   },
 };
 
-const core: Namespace = {
+export function coreNamespace(): Namespace {
+  return {
   name: "core",
   description: "Archivos, terminal, memoria y skills",
   tools: [
@@ -111,7 +112,9 @@ const core: Namespace = {
         const path = join(HOME, "MEMORY.md");
         const current = await readFile(path, "utf8").catch(() => "# Memoria\n");
         await writeFile(path, current.trimEnd() + `\n- ${fact}\n`);
-        return "Guardado en memoria.";
+        const { appendDailyNote } = await import("./memory.ts");
+        await appendDailyNote(fact).catch(() => {});
+        return "Guardado en memoria y en la nota diaria.";
       },
     },
     {
@@ -125,7 +128,8 @@ const core: Namespace = {
       run: async ({ name }) => readFile(join(SKILLS_DIR, name, "SKILL.md"), "utf8"),
     },
   ],
-};
+  };
+}
 
 export async function skillCatalog(): Promise<string> {
   const dirs = await readdir(SKILLS_DIR).catch(() => [] as string[]);
@@ -140,6 +144,6 @@ export async function skillCatalog(): Promise<string> {
 
 export function defaultRegistry(): ToolRegistry {
   const r = new ToolRegistry();
-  r.register(core);
+  r.register(coreNamespace());
   return r;
 }

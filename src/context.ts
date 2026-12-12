@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Message, Provider } from "./provider.ts";
 import { HOME, skillCatalog, type ToolRegistry } from "./tools.ts";
+import { ROUTING_GUIDANCE } from "./routing.ts";
 
 const SYSTEM = `Eres un agente personal. Trabajas para una sola persona.
 Reglas:
@@ -35,6 +36,7 @@ export async function buildContext(
     { role: "system", content: `# Preferencias proactivas\n${proactive}` },
     { role: "system", content: `# Skills disponibles (carga el playbook con load_skill)\n${skills}` },
     { role: "system", content: `# Grupos de herramientas\n${registry.catalog()}` },
+    { role: "system", content: ROUTING_GUIDANCE },
     ...history,
     { role: "system", content: `Hora local: ${now} (America/Mexico_City)` },
   ];

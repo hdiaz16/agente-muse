@@ -1,7 +1,6 @@
 import { createInterface } from "node:readline/promises";
-import { Agent } from "./loop.ts";
 import { OpenAICompatibleProvider, MockProvider } from "./provider.ts";
-import { defaultRegistry } from "./tools.ts";
+import { createApp } from "./app.ts";
 
 // Configuración por entorno: cualquier API compatible con OpenAI.
 //   AGENT_BASE_URL  p. ej. https://api.moonshot.ai/v1 | https://api.deepseek.com/v1
@@ -18,18 +17,32 @@ const provider =
 
 const rl = createInterface({ input: process.stdin, output: process.stdout });
 
-const agent = new Agent(provider, defaultRegistry(), async call => {
-  const answer = await rl.question(
-    `\n⚠ Aprobación: ${call.name} ${JSON.stringify(call.args)}\n¿Permitir? (s/n) `,
-  );
-  return answer.trim().toLowerCase().startsWith("s");
+const app = await createApp({
+  provider,
+  approve: async call => {
+    const answer = await rl.question(
+      `\n⚠ Aprobación: ${call.name} ${JSON.stringify(call.args)}\n¿Permitir? (s/n) `,
+    );
+    return answer.trim().toLowerCase().startsWith("s");
+  },
+  onProactive: messages => messages.forEach(m => console.log(`\n🔔 ${m}`)),
 });
+app.startBackground();
 
 console.log("Agente listo. Escribe tu mensaje (salir para terminar).\n");
 while (true) {
   const input = await rl.question("Tú: ");
   if (["salir", "exit"].includes(input.trim().toLowerCase())) break;
-  const reply = await agent.turn(input);
+  const reply = await app.agent.turn(input);
   console.log(`\nAgente: ${reply}\n`);
+
+  // En CLI, si delegó trabajo, esperamos con aviso y lo integramos.
+  if (app.agent.pendingDelegates > 0) {
+    console.log("(esperando sub-agentes en fondo…)");
+    await app.agent.waitForDelegates();
+    const followUp = await app.agent.turn("Integra los resultados de fondo y resume.");
+    console.log(`\nAgente: ${followUp}\n`);
+  }
 }
+app.stopBackground();
 rl.close();

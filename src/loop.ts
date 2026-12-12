@@ -4,19 +4,59 @@ import type { ToolRegistry } from "./tools.ts";
 
 export type Approver = (call: ToolCall) => Promise<boolean>;
 
+export type AgentEvent =
+  | { type: "tool_call"; name: string; args: Record<string, unknown> }
+  | { type: "tool_result"; name: string; output: string }
+  | { type: "handoff"; text: string }
+  | { type: "final"; text: string };
+
+export interface AgentOptions {
+  depth?: number; // 0 = principal; sub-agentes hasta profundidad 2
+  onEvent?: (event: AgentEvent) => void;
+}
+
 const MAX_TOOL_CHARS = 8_000;
 const MAX_STEPS = 25;
 
 export class Agent {
   history: Message[] = [];
+  handoffs: string[] = []; // resultados de fondo esperando integrarse
+  pendingDelegates = 0;
+  readonly depth: number;
+  private onEvent?: (event: AgentEvent) => void;
 
   constructor(
     private provider: Provider,
     private registry: ToolRegistry,
     private approve: Approver,
-  ) {}
+    options: AgentOptions = {},
+  ) {
+    this.depth = options.depth ?? 0;
+    this.onEvent = options.onEvent;
+  }
+
+  // Un resultado de fondo (sub-agente, hook, tarea programada) llega como
+  // handoff: se integra al inicio del siguiente turno, sin interrumpir.
+  enqueueHandoff(text: string) {
+    this.handoffs.push(text);
+    this.onEvent?.({ type: "handoff", text });
+  }
+
+  async waitForDelegates(timeoutMs = 60_000): Promise<void> {
+    const start = Date.now();
+    while (this.pendingDelegates > 0 && Date.now() - start < timeoutMs) {
+      await new Promise(r => setTimeout(r, 50));
+    }
+  }
 
   async turn(userText: string): Promise<string> {
+    if (this.handoffs.length) {
+      const joined = this.handoffs.splice(0).join("\n---\n");
+      this.history.push({
+        role: "user",
+        content: `[Resultados de trabajo en fondo]\n${joined}`,
+      });
+    }
     this.history.push({ role: "user", content: userText });
     this.history = await compactIfNeeded(this.history, this.provider);
 
@@ -26,10 +66,10 @@ export class Agent {
 
       if (reply.toolCalls.length === 0) {
         this.history.push({ role: "assistant", content: reply.text });
+        this.onEvent?.({ type: "final", text: reply.text });
         return reply.text;
       }
 
-      // Llamadas independientes en paralelo.
       const results = await Promise.all(reply.toolCalls.map(c => this.execute(c)));
       for (const r of results) {
         this.history.push({
@@ -43,25 +83,28 @@ export class Agent {
   }
 
   private async execute(call: ToolCall): Promise<{ name: string; output: string }> {
-    // Herramienta meta: cargar un namespace diferido.
+    this.onEvent?.({ type: "tool_call", name: call.name, args: call.args });
+    let result: { name: string; output: string };
+
     if (call.name === "load_tool_namespace") {
       const paths = (call.args.paths as string[]) ?? [];
       paths.forEach(p => this.registry.loaded.add(p));
-      return { name: call.name, output: `Cargados: ${paths.join(", ")}` };
+      result = { name: call.name, output: `Cargados: ${paths.join(", ")}` };
+    } else {
+      const tool = this.registry.find(call.name);
+      if (!tool) {
+        result = { name: call.name, output: `ERROR: herramienta desconocida ${call.name}` };
+      } else if (tool.consequential && !(await this.approve(call))) {
+        result = { name: call.name, output: "Rechazado por el usuario." };
+      } else {
+        try {
+          result = { name: call.name, output: await tool.run(call.args) };
+        } catch (e: any) {
+          result = { name: call.name, output: `ERROR: ${e.message}` };
+        }
+      }
     }
-    const tool = this.registry.find(call.name);
-    if (!tool) return { name: call.name, output: `ERROR: herramienta desconocida ${call.name}` };
-
-    // Compuerta de aprobación para acciones con consecuencias.
-    if (tool.consequential) {
-      const ok = await this.approve(call);
-      if (!ok) return { name: call.name, output: "Rechazado por el usuario." };
-    }
-    try {
-      return { name: call.name, output: await tool.run(call.args) };
-    } catch (e: any) {
-      // El error regresa como resultado: el modelo corrige y sigue.
-      return { name: call.name, output: `ERROR: ${e.message}` };
-    }
+    this.onEvent?.({ type: "tool_result", name: result.name, output: result.output });
+    return result;
   }
 }

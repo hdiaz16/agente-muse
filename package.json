@@ -1,1 +1,10 @@
-{"name":"agente","scripts":{"start":"bun run src/index.ts","test":"bun run src/test.ts"},"type":"module","version":"0.1.0"}
+{
+  "name": "agente",
+  "scripts": {
+    "start": "bun run src/index.ts",
+    "server": "bun run src/server.ts",
+    "test": "bun run src/test.ts && bun run src/test-fase2.ts && AGENT_HOME=$(mktemp -d) bun run src/test-fase3.ts && AGENT_HOME=$(mktemp -d) bun run src/test-fase4.ts"
+  },
+  "type": "module",
+  "version": "0.4.0"
+}
